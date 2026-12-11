@@ -82,6 +82,10 @@ while(<ANN>){
 	$transcripts{$t}->{strand}=$gff[6];
         $transcripts{$t}->{length}=0;
         $pepreg{$t}->{length}=0;
+        $transcripts{$t}->{gene}=$1 if $gff[8]=~m/Parent=([^;]+)/;
+        my ($desc,$ngo) = parse_function($gff[8]);
+        $transcripts{$t}->{desc}=$desc;
+        $transcripts{$t}->{ngo}=$ngo;
       }else{
 	die "transcript has no ID\n";
       }
@@ -274,11 +278,72 @@ print "Median 3' UTR length\t$utr3stats{median}\n";
 print "Total 3' UTR length\t$utr3stats{total}\n";
 print "3' UTR range\t$utr3stats{min}..$utr3stats{max}\n";
 
+#### Functional annotation ####
+# Counted per protein-coding transcript (= protein) and per gene (a gene is
+# annotated if any of its transcripts is). Only printed if the GFF3 carries
+# Description and/or Ontology_term attributes.
+my ($fdesc,$fgo,$fboth,$feither,$fprot) = (0,0,0,0,0);
+my %gene_func;
+foreach my $t (keys %transcripts){
+  next unless $transcripts{$t}->{cds} && @{$transcripts{$t}->{cds}};
+  $fprot++;
+  my $d = $transcripts{$t}->{desc} ? 1 : 0;
+  my $g = $transcripts{$t}->{ngo} ? 1 : 0;
+  $fdesc++ if $d;
+  $fgo++ if $g;
+  $fboth++ if $d && $g;
+  $feither++ if $d || $g;
+  my $gene = $transcripts{$t}->{gene};
+  $gene_func{$gene} ||= ($d || $g) if defined $gene;
+}
+if ($fprot && ($fdesc || $fgo)){
+  my $ngenes = scalar keys %gene_func;
+  my $gfunc = grep {$_} values %gene_func;
+  my $pct = sub { sprintf("%.2f", 100*$_[0]/$_[1]) };
+  print "Number of proteins\t$fprot\n";
+  print "Proteins with description\t$fdesc\t(",$pct->($fdesc,$fprot),"%)\n";
+  print "Proteins with GO terms\t$fgo\t(",$pct->($fgo,$fprot),"%)\n";
+  print "Proteins with description and GO terms\t$fboth\t(",$pct->($fboth,$fprot),"%)\n";
+  print "Proteins with description and/or GO terms\t$feither\t(",$pct->($feither,$fprot),"%)\n";
+  print "Genes with functionally annotated protein\t$gfunc\t(",$pct->($gfunc,$ngenes),"%)\n" if $ngenes;
+}
+
 print "\n";
 print "Exons per transcript\t",$numex/$numt,"\n";
 print "Introns per transcript\t",$numint/$numt,"\n";
 print "Transcripts per gene\t",$numt/$genestats{n},"\n";
 print "Multi-exonic transcripts\t",$multiexonic/$numt,"\n";
+
+# Parse Description and GO terms from a column-9 string. Tolerates the
+# non-compliant format written by the annotation pipeline, where GO terms
+# follow Ontology_term= as separate ';'-delimited fields
+# (Ontology_term=GO:1;GO:2;GO:3;) and empty fields (';;') may occur, as well
+# as the compliant comma-separated form (Ontology_term=GO:1,GO:2).
+# Returns (description, number of distinct GO terms).
+sub parse_function{
+  my $attr = shift;
+  my $desc = '';
+  my %go;
+  my $in_go = 0;
+  foreach my $field (split /;/, $attr){
+    $field =~ s/^\s+|\s+$//g;
+    next if $field eq '';
+    if ($field =~ /^([^=]+)=(.*)$/){
+      my ($k,$v) = ($1,$2);
+      $in_go = 0;
+      if ($k =~ /^(Ontology_term|GO|go_terms?)$/i){
+        $in_go = 1;
+        $go{$_}++ foreach ($v =~ /(GO:\d{7})/g);
+      }elsif($k =~ /^(Description|description|product_description)$/){
+        $v =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/ge;
+        $desc = $v if $v ne '' && $v !~ /^(NA|none|-|\.)$/i;
+      }
+    }elsif($in_go || $field =~ /^GO:\d{7}$/){
+      $go{$_}++ foreach ($field =~ /(GO:\d{7})/g);
+    }
+  }
+  return ($desc, scalar keys %go);
+}
 
 sub num_mean_median{
   my $array = shift;
