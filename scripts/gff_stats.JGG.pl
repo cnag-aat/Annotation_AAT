@@ -126,50 +126,41 @@ foreach my $t (keys %transcripts){
     if ($first_ex){
       $first_ex=0;
     }else{
-      $uniqintrons{$seq,$start,$end}->{length} = $start-$pEND+1;
-      $intronseq  .= SeqOp::get_seq_BioDBFasta($db,  $ex->{gff}->[0],$pEND,$start,'+');
+      # Intron = gap between consecutive exons: (pEND+1)..(start-1).
+      # Key on the intron's own coordinates so introns shared by isoforms
+      # are counted once.
+      my $istart = $pEND + 1;
+      my $iend   = $start - 1;
+      $uniqintrons{$seq,$istart,$iend}->{length} = $iend - $istart + 1;
+      $intronseq  .= SeqOp::get_seq_BioDBFasta($db, $seq, $istart, $iend, '+');
       $numint++;
     }
     $pEND=$ex->{gff}->[4];
   }
+  next unless $transcripts{$t}->{cds} && @{$transcripts{$t}->{cds}};
   my @coding_exons = sort {$a->{gff}->[3] <=> $b->{gff}->[3]} @{$transcripts{$t}->{cds}};
-  my $UTR5len = 0;
-  my $UTR3len = 0;
-  if ($transcripts{$t}->{strand} eq '+'){
-    my $start = $coding_exons[0]->{gff}->[3];
-    my $stop = $coding_exons[-1]->{gff}->[4];
-    foreach my $ex (@e){
-      my $seq = $ex->{gff}->[0];
-      my $estart =$ex->{gff}->[3];
-      my $eend = $ex->{gff}->[4];
-      if ($eend<$start){
-        $UTR5len += $eend - $estart + 1;
-      }elsif($estart<$start){
-        $UTR5len += $start - $estart;
-      }elsif($estart>$stop){
-        $UTR3len += $eend - $estart + 1;
-      }elsif($eend>$stop){
-        $UTR3len += $eend - $stop;
-      }
+  # Exonic sequence left (lower coordinates) and right (higher coordinates)
+  # of the CDS. Both sides are checked for every exon, so an exon that
+  # contains the whole CDS contributes UTR on both sides.
+  my $cds_lo = $coding_exons[0]->{gff}->[3];
+  my $cds_hi = $coding_exons[-1]->{gff}->[4];
+  my $left = 0;
+  my $right = 0;
+  foreach my $ex (@e){
+    my $estart = $ex->{gff}->[3];
+    my $eend   = $ex->{gff}->[4];
+    if ($eend < $cds_lo){
+      $left += $eend - $estart + 1;
+    }elsif($estart < $cds_lo){
+      $left += $cds_lo - $estart;
     }
-  }else{
-     my $stop = $coding_exons[0]->{gff}->[3];
-     my $start = $coding_exons[-1]->{gff}->[4];
-     foreach my $ex (@e){
-       my $seq = $ex->{gff}->[0];
-       my $estart =$ex->{gff}->[3];
-       my $eend = $ex->{gff}->[4];
-       if ($eend<$stop){
-        $UTR3len += $eend - $estart + 1;
-       }elsif($estart<$stop){
-        $UTR3len += $stop - $estart;
-       }elsif($estart>$start){
-        $UTR5len += $eend - $estart + 1;
-       }elsif($eend>$start){
-        $UTR5len += $eend - $start;
-       }
-     }
+    if ($estart > $cds_hi){
+      $right += $eend - $estart + 1;
+    }elsif($eend > $cds_hi){
+      $right += $eend - $cds_hi;
+    }
   }
+  my ($UTR5len, $UTR3len) = ($transcripts{$t}->{strand} eq '-') ? ($right, $left) : ($left, $right);
   push @totUTRlen, {length=>$UTR5len + $UTR3len} if ($UTR5len + $UTR3len);
   push @UTR5,{length=>$UTR5len} if $UTR5len;
   push @UTR3,{length=>$UTR3len} if $UTR3len;
